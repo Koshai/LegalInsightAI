@@ -1,0 +1,242 @@
+@page "/history"
+@inject HttpClient Http
+@inject NavigationManager NavManager
+@using LegalInsight.Core.Models
+
+<div class="app-header">
+    <div class="dashboard-container">
+        <h1>📚 Document History</h1>
+        <p>Browse and manage your analyzed documents</p>
+        <div class="nav-tabs">
+            <a href="/">Dashboard</a>
+            <a href="/upload">Analyze New</a>
+        </div>
+    </div>
+</div>
+
+<div class="dashboard-container">
+    <!-- Filter Bar -->
+    <div class="modern-card">
+        <h2>Filter by Category</h2>
+        <div class="filter-bar">
+            <button class="filter-chip @(selectedCategory == null ? "active" : "")"
+                    @onclick="() => FilterByCategory(null)">
+                All Documents (@documents.Count)
+            </button>
+            @foreach (var category in Enum.GetValues<DocumentCategory>())
+            {
+                var count = documents.Count(d => d.Category == category);
+                <button class="filter-chip @(selectedCategory == category ? "active" : "")"
+                        @onclick="() => FilterByCategory(category)">
+                    @category.GetIcon() @category.ToDisplayName() (@count)
+                </button>
+            }
+        </div>
+    </div>
+
+    <!-- Documents List -->
+    @if (filteredDocuments.Count == 0)
+    {
+        <div class="modern-card">
+            <div class="empty-state">
+                <div class="empty-state-icon">📭</div>
+                <div class="empty-state-title">No documents found</div>
+                <div class="empty-state-text">
+                    @if (selectedCategory.HasValue)
+                    {
+                        <text>No @selectedCategory.Value.ToDisplayName() documents have been analyzed yet.</text>
+                    }
+                    else
+                    {
+                        <text>Start analyzing documents to see them here.</text>
+                    }
+                </div>
+                <a href="/upload" class="btn-modern btn-primary-modern">Analyze Your First Document</a>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="modern-card">
+            <h2>@(selectedCategory.HasValue ? selectedCategory.Value.ToDisplayName() : "All Documents")</h2>
+            <div style="display: grid; gap: 1rem; margin-top: 1.5rem;">
+                @foreach (var doc in filteredDocuments)
+                {
+                    <div class="recent-doc-item" @onclick="() => ViewDocumentDetail(doc.Id)">
+                        <div class="recent-doc-icon">@doc.Category.GetIcon()</div>
+                        <div class="recent-doc-info">
+                            <div class="recent-doc-title">@doc.FileName</div>
+                            <div class="recent-doc-meta">
+                                <span class="meta-item">📁 @doc.Category.ToDisplayName()</span>
+                                <span class="meta-separator">•</span>
+                                <span class="meta-item">🏢 @doc.Industry</span>
+                                <span class="meta-separator">•</span>
+                                <span class="meta-item">🔍 @doc.ClauseCount clause@(doc.ClauseCount != 1 ? "s" : "")</span>
+                                <span class="meta-separator">•</span>
+                                <span class="meta-item">📅 @doc.AnalyzedAt.ToLocalTime().ToString("MMM dd, yyyy h:mm tt")</span>
+                            </div>
+                        </div>
+                        <span class="clause-risk @GetRiskClass(doc.OverallRisk)">@doc.OverallRisk Risk</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- Document Detail Modal -->
+    @if (selectedDocument != null)
+    {
+        <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; padding: 2rem; overflow-y: auto;" @onclick="CloseDetail">
+            <div style="max-width: 900px; margin: 0 auto;" @onclick:stopPropagation="true">
+                <div class="modern-card">
+                    <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 2rem;">
+                        <div>
+                            <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
+                                <span style="font-size: 2.5rem;">@selectedDocument.Category.GetIcon()</span>
+                                <div>
+                                    <h2 style="margin: 0;">@selectedDocument.FileName</h2>
+                                    <div style="color: var(--text-secondary); font-size: 0.9rem; margin-top: 0.25rem;">
+                                        Analyzed on @selectedDocument.AnalyzedAt.ToLocalTime().ToString("MMMM dd, yyyy 'at' h:mm tt")
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <button class="btn-modern" @onclick="CloseDetail" style="background: var(--secondary-color); color: white;">
+                            ✕ Close
+                        </button>
+                    </div>
+
+                    <div class="results-header">
+                        <div>
+                            <span class="industry-badge">@selectedDocument.Industry Industry</span>
+                            <span class="industry-badge" style="margin-left: 0.5rem; background: #e0e7ff;">@selectedDocument.Category.ToDisplayName()</span>
+                        </div>
+                        <div>
+                            <span class="risk-badge @GetRiskClass(selectedDocument.OverallRisk)">
+                                @GetRiskIcon(selectedDocument.OverallRisk) @selectedDocument.OverallRisk Risk
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="summary-section">
+                        <h3>📋 Summary</h3>
+                        <div style="white-space: pre-wrap; line-height: 1.8;">@selectedDocument.Summary</div>
+                    </div>
+
+                    @if (selectedDocument.Clauses != null && selectedDocument.Clauses.Count > 0)
+                    {
+                        <h3 style="margin-bottom: 1rem;">🔍 Key Findings (@selectedDocument.Clauses.Count clauses detected)</h3>
+                        <div class="clauses-grid">
+                            @foreach (var c in selectedDocument.Clauses.OrderByDescending(x => x.Risk == "High").ThenByDescending(x => x.Risk == "Medium"))
+                            {
+                                <div class="clause-card">
+                                    <div class="clause-header">
+                                        <div class="clause-title">@c.Clause</div>
+                                        <span class="clause-risk @GetRiskClass(c.Risk)">@c.Risk</span>
+                                    </div>
+                                    <div class="clause-excerpt">@c.Excerpt</div>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <div style="margin-top: 2rem; padding-top: 2rem; border-top: 1px solid var(--border-color); display: flex; gap: 1rem;">
+                        <button class="btn-modern btn-primary-modern" @onclick='() => NavManager.NavigateTo("/upload")'>
+                            Analyze Another Document
+                        </button>
+                        <button class="btn-modern" style="background: var(--danger-color); color: white;" @onclick="() => DeleteDocument(selectedDocument.Id)">
+                            🗑️ Delete
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<AnalyzedDocumentListItem> documents = new();
+    private List<AnalyzedDocumentListItem> filteredDocuments = new();
+    private DocumentCategory? selectedCategory = null;
+    private AnalyzedDocument? selectedDocument = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDocuments();
+    }
+
+    private async Task LoadDocuments()
+    {
+        try
+        {
+            documents = await Http.GetFromJsonAsync<List<AnalyzedDocumentListItem>>("/api/analyzeddocuments") ?? new();
+            FilterByCategory(selectedCategory);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading documents: {ex.Message}");
+        }
+    }
+
+    private void FilterByCategory(DocumentCategory? category)
+    {
+        selectedCategory = category;
+        filteredDocuments = category.HasValue
+            ? documents.Where(d => d.Category == category.Value).ToList()
+            : documents.ToList();
+    }
+
+    private async Task ViewDocumentDetail(int id)
+    {
+        try
+        {
+            selectedDocument = await Http.GetFromJsonAsync<AnalyzedDocument>($"/api/analyzeddocuments/{id}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading document detail: {ex.Message}");
+        }
+    }
+
+    private void CloseDetail()
+    {
+        selectedDocument = null;
+    }
+
+    private async Task DeleteDocument(int id)
+    {
+        if (!confirm("Are you sure you want to delete this document?"))
+            return;
+
+        try
+        {
+            await Http.DeleteAsync($"/api/analyzeddocuments/{id}");
+            selectedDocument = null;
+            await LoadDocuments();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deleting document: {ex.Message}");
+        }
+    }
+
+    private string GetRiskClass(string? risk) => risk switch
+    {
+        "High" => "risk-high",
+        "Medium" => "risk-medium",
+        _ => "risk-low"
+    };
+
+    private string GetRiskIcon(string? risk) => risk switch
+    {
+        "High" => "🚨",
+        "Medium" => "⚠️",
+        _ => "✅"
+    };
+
+    [JSInvokable]
+    public static bool confirm(string message)
+    {
+        return true; // Simplified for now
+    }
+}

@@ -1,0 +1,287 @@
+@page "/upload"
+@inject HttpClient Http
+@using System.Net.Http
+@using System.Net.Http.Json
+@using LegalInsight.Core.Models
+@inject IJSRuntime JS
+
+<div class="app-header">
+    <div class="dashboard-container">
+        <h1>📜 LegalInsightAI</h1>
+        <p>Analyze legal documents in seconds - Get clear insights on fees, penalties, and risks</p>
+    </div>
+</div>
+
+<div class="dashboard-container">
+    <div class="modern-card">
+        <h2>Upload or Paste Document</h2>
+
+        <!-- Tabs -->
+        <div class="tabs">
+            <button class="tab @(activeTab == "upload" ? "active" : "")" @onclick="SelectUploadTab">
+                📁 Upload File
+            </button>
+            <button class="tab @(activeTab == "paste" ? "active" : "")" @onclick="SelectPasteTab">
+                📝 Paste Text
+            </button>
+        </div>
+
+        @if (activeTab == "upload")
+        {
+            <div class="upload-area">
+                <div class="upload-icon">📄</div>
+                <div class="upload-text">Select a file to upload</div>
+                <div style="color: var(--text-secondary); font-size: 0.9rem;">PDF or TXT files (Max 10MB)</div>
+                <div style="margin-top: 1.5rem;">
+                    <InputFile OnChange="HandleFileSelected" class="form-control" accept=".pdf,.txt" />
+                </div>
+                @if (!string.IsNullOrEmpty(selectedFileName))
+                {
+                    <div style="margin-top: 1rem; color: var(--primary-color); font-weight: 600;">
+                        ✓ Selected: @selectedFileName (@(text?.Length ?? 0) characters extracted)
+                    </div>
+                }
+                @if (isLoadingFile)
+                {
+                    <div style="margin-top: 1rem; color: var(--primary-color);">
+                        <span class="spinner"></span> Reading file...
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <textarea class="modern-textarea" @bind="text" rows="12" placeholder="Paste your legal document text here (Terms of Service, Contract, Agreement, etc.)..."></textarea>
+        }
+
+        <div style="margin-top: 1.5rem; display: flex; gap: 1rem; align-items: center;">
+            <button class="btn-modern btn-primary-modern" @onclick="Submit" disabled="@(isProcessing || isLoadingFile || string.IsNullOrWhiteSpace(text))">
+                @if (isProcessing)
+                {
+                    <span class="spinner"></span>
+                }
+                @(isProcessing ? "Analyzing..." : "Analyze Document")
+            </button>
+            @if (result != null || !string.IsNullOrEmpty(errorMessage))
+            {
+                <button class="btn-modern" style="background: var(--secondary-color); color: white;" @onclick="Reset">
+                    Clear & Start Over
+                </button>
+            }
+        </div>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert-modern alert-danger">
+                ⚠️ @errorMessage
+            </div>
+        }
+    </div>
+
+    @if (result != null)
+    {
+        <div class="modern-card">
+            <div class="results-header">
+                <div>
+                    <h2 style="margin: 0;">Analysis Results</h2>
+                    <span class="industry-badge">@result.Industry Industry</span>
+                </div>
+                <div>
+                    <span class="risk-badge @GetRiskClass(result.OverallRisk)">
+                        @GetRiskIcon(result.OverallRisk) @result.OverallRisk Risk
+                    </span>
+                </div>
+            </div>
+
+            <div class="summary-section">
+                <h3>📋 Summary</h3>
+                <div style="white-space: pre-wrap; line-height: 1.8;">@result.Summary</div>
+            </div>
+
+            @if (result.Clauses != null && result.Clauses.Count > 0)
+            {
+                <h3 style="margin-bottom: 1rem;">🔍 Key Findings (@result.Clauses.Count clauses detected)</h3>
+                <div class="clauses-grid">
+                    @foreach (var c in result.Clauses.OrderByDescending(x => x.Risk == "High").ThenByDescending(x => x.Risk == "Medium"))
+                    {
+                        <div class="clause-card">
+                            <div class="clause-header">
+                                <div class="clause-title">@c.Clause</div>
+                                <span class="clause-risk @GetRiskClass(c.Risk)">@c.Risk</span>
+                            </div>
+                            <div class="clause-excerpt">@c.Excerpt</div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private string activeTab = "upload";
+    private string text = "";
+    private string selectedFileName = "";
+    private bool isProcessing = false;
+    private bool isLoadingFile = false;
+    private SummarizeResponse? result;
+    private string errorMessage = "";
+
+    private void SelectUploadTab()
+    {
+        activeTab = "upload";
+    }
+
+    private void SelectPasteTab()
+    {
+        activeTab = "paste";
+    }
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        selectedFileName = file.Name;
+        errorMessage = "";
+        text = "";
+        isLoadingFile = true;
+
+        // Validate file size
+        if (file.Size > 10_000_000)
+        {
+            errorMessage = "File is too large. Maximum size is 10MB.";
+            selectedFileName = "";
+            isLoadingFile = false;
+            return;
+        }
+
+        try
+        {
+            // Read file content
+            using var stream = file.OpenReadStream(maxAllowedSize: 10_000_000);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+
+            // For PDF files, send to extraction endpoint first
+            if (file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                var content = new MultipartFormDataContent();
+                content.Add(new ByteArrayContent(bytes), "file", file.Name);
+
+                var extractResp = await Http.PostAsync("/api/document/extract", content);
+                if (extractResp.IsSuccessStatusCode)
+                {
+                    var doc = await extractResp.Content.ReadFromJsonAsync<Document>();
+                    if (doc != null && !string.IsNullOrEmpty(doc.RawText))
+                    {
+                        text = doc.RawText;
+                    }
+                    else
+                    {
+                        errorMessage = "⚠️ No text could be extracted from the PDF. The file might be image-based (scanned) or corrupted. Please try a different file or use the 'Paste Text' option.";
+                        text = "";
+                    }
+                }
+                else
+                {
+                    var errMsg = await extractResp.Content.ReadAsStringAsync();
+                    errorMessage = $"⚠️ Failed to extract text from PDF: {errMsg}";
+                    text = "";
+                }
+            }
+            else
+            {
+                // For text files, read directly
+                text = System.Text.Encoding.UTF8.GetString(bytes);
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"⚠️ Error reading file: {ex.Message}";
+            text = "";
+        }
+        finally
+        {
+            isLoadingFile = false;
+        }
+    }
+
+    private async Task Submit()
+    {
+        errorMessage = "";
+        result = null;
+
+        // Client-side validation
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            errorMessage = "Please upload a file or paste some text to analyze.";
+            return;
+        }
+
+        if (text.Length < 50)
+        {
+            errorMessage = "Text is too short. Please provide at least 50 characters.";
+            return;
+        }
+
+        if (text.Length > 1_000_000)
+        {
+            errorMessage = "Text is too long. Maximum allowed length is 1,000,000 characters.";
+            return;
+        }
+
+        isProcessing = true;
+
+        try
+        {
+            var req = new SummarizeRequest
+            {
+                Text = text,
+                FileName = !string.IsNullOrEmpty(selectedFileName) ? selectedFileName : "Pasted Text",
+                SaveToHistory = true
+            };
+            var resp = await Http.PostAsJsonAsync("/api/summarize", req);
+
+            if (resp.IsSuccessStatusCode)
+            {
+                result = await resp.Content.ReadFromJsonAsync<SummarizeResponse>();
+            }
+            else
+            {
+                var msg = await resp.Content.ReadAsStringAsync();
+                errorMessage = $"Analysis failed: {msg}";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"An error occurred: {ex.Message}";
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private void Reset()
+    {
+        text = "";
+        selectedFileName = "";
+        result = null;
+        errorMessage = "";
+        activeTab = "upload";
+    }
+
+    private string GetRiskClass(string? risk) => risk switch
+    {
+        "High" => "risk-high",
+        "Medium" => "risk-medium",
+        _ => "risk-low"
+    };
+
+    private string GetRiskIcon(string? risk) => risk switch
+    {
+        "High" => "🚨",
+        "Medium" => "⚠️",
+        _ => "✅"
+    };
+}

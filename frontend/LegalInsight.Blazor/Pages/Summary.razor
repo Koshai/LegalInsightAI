@@ -1,0 +1,50 @@
+@page "/summary"
+@inject IJSRuntime JS
+@using LegalInsight.Core.Models
+
+<h3>Summary</h3>
+
+@if (summary == null)
+{
+    <p>Loading...</p>
+}
+else
+{
+    <div>
+        <p><b>Industry:</b> @summary.Industry</p>
+        <p><b>Overall risk:</b> <span class="@RiskClass(summary.OverallRisk)">@summary.OverallRisk</span></p>
+        <pre>@summary.Summary</pre>
+        <h4>Detected Clauses</h4>
+        @if (summary.Clauses?.Count > 0)
+        {
+            <ul>
+            @foreach(var c in summary.Clauses)
+            {
+                <li>
+                    <b>@c.Clause</b> (<span class="@RiskClass(c.Risk)">@c.Risk</span>)
+                    <div>@c.Excerpt</div>
+                </li>
+            }
+            </ul>
+        }
+    </div>
+}
+
+@code {
+    private SummarizeResponse? summary;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var json = await JS.InvokeAsync<string>("sessionStorage.getItem", "lastSummary");
+        if (!string.IsNullOrEmpty(json))
+        {
+            summary = System.Text.Json.JsonSerializer.Deserialize<SummarizeResponse>(json);
+        }
+    }
+
+    string RiskClass(string? r) => r switch {
+        "High" => "risk-high",
+        "Medium" => "risk-medium",
+        _ => "risk-low"
+    };
+}

@@ -1,0 +1,168 @@
+@page "/"
+@inject HttpClient Http
+@using LegalInsight.Core.Models
+
+<div class="app-header">
+    <div class="dashboard-container">
+        <h1>📜 LegalInsightAI Dashboard</h1>
+        <p>Analyze legal documents with AI-powered insights across different categories</p>
+        <div class="nav-tabs">
+            <a href="/upload" class="active">Analyze Document</a>
+            <a href="/history">View History</a>
+        </div>
+    </div>
+</div>
+
+<div class="dashboard-container">
+    <!-- Stats Overview -->
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-icon">📊</div>
+            <div class="stat-value">@totalDocuments</div>
+            <div class="stat-label">Total Analyzed</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon">🚨</div>
+            <div class="stat-value">@highRiskCount</div>
+            <div class="stat-label">High Risk</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon">✅</div>
+            <div class="stat-value">@lowRiskCount</div>
+            <div class="stat-label">Low Risk</div>
+        </div>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="modern-card">
+        <h2>Quick Actions</h2>
+        <div class="action-buttons">
+            <a href="/upload" class="action-btn">
+                <span class="action-icon">📤</span>
+                <span class="action-text">Analyze New Document</span>
+            </a>
+            <a href="/history" class="action-btn">
+                <span class="action-icon">📚</span>
+                <span class="action-text">View All History</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- Document Categories -->
+    <div class="modern-card">
+        <h2>Document Categories</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            Browse your analyzed documents by category
+        </p>
+        <div class="category-grid">
+            @foreach (var category in categories)
+            {
+                <div class="category-card" @onclick="() => NavigateToCategory(category)">
+                    <div class="category-header">
+                        <div class="category-icon">@category.Icon</div>
+                        <div class="category-count">@GetCategoryCount(category.Type)</div>
+                    </div>
+                    <div class="category-title">@category.Name</div>
+                    <div class="category-description">@category.Description</div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Recent Documents -->
+    @if (recentDocuments != null && recentDocuments.Count > 0)
+    {
+        <div class="modern-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+                <h2 style="margin: 0;">Recent Analyses</h2>
+                <a href="/history" style="color: var(--primary-color); text-decoration: none; font-weight: 500;">View All →</a>
+            </div>
+            <div class="recent-docs-list">
+                @foreach (var doc in recentDocuments.Take(5))
+                {
+                    <div class="recent-doc-item" @onclick="() => ViewDocument(doc.Id)">
+                        <div class="recent-doc-icon">@GetCategoryIcon(doc.Category)</div>
+                        <div class="recent-doc-info">
+                            <div class="recent-doc-title">@doc.FileName</div>
+                            <div class="recent-doc-meta">
+                                <span class="meta-item">@doc.Category.ToDisplayName()</span>
+                                <span class="meta-separator">•</span>
+                                <span class="meta-item">@doc.Industry</span>
+                                <span class="meta-separator">•</span>
+                                <span class="meta-item">@doc.AnalyzedAt.ToLocalTime().ToString("MMM dd, yyyy")</span>
+                            </div>
+                        </div>
+                        <span class="clause-risk @GetRiskClass(doc.OverallRisk)">@doc.OverallRisk</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<CategoryInfo> categories = new();
+    private List<AnalyzedDocumentListItem>? recentDocuments;
+    private Dictionary<string, int> stats = new();
+    private int totalDocuments = 0;
+    private int highRiskCount = 0;
+    private int lowRiskCount = 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Initialize categories
+        categories = new List<CategoryInfo>
+        {
+            new CategoryInfo(DocumentCategory.Contract, "Contracts", "📝", "Service agreements, vendor contracts, business deals"),
+            new CategoryInfo(DocumentCategory.NDA, "NDAs", "🤐", "Non-disclosure and confidentiality agreements"),
+            new CategoryInfo(DocumentCategory.PrivacyPolicy, "Privacy Policies", "🔒", "Privacy policies and data protection"),
+            new CategoryInfo(DocumentCategory.TermsOfService, "Terms of Service", "📜", "Terms of use and service agreements"),
+            new CategoryInfo(DocumentCategory.License, "Licenses", "⚖️", "Software licenses and IP agreements"),
+            new CategoryInfo(DocumentCategory.EmploymentAgreement, "Employment", "💼", "Employment contracts and offers"),
+            new CategoryInfo(DocumentCategory.Other, "Other", "📄", "Other legal documents")
+        };
+
+        // Load stats
+        try
+        {
+            stats = await Http.GetFromJsonAsync<Dictionary<string, int>>("/api/analyzeddocuments/stats") ?? new();
+            totalDocuments = stats.Values.Sum();
+        }
+        catch { }
+
+        // Load recent documents
+        try
+        {
+            recentDocuments = await Http.GetFromJsonAsync<List<AnalyzedDocumentListItem>>("/api/analyzeddocuments") ?? new();
+            highRiskCount = recentDocuments.Count(d => d.OverallRisk == "High");
+            lowRiskCount = recentDocuments.Count(d => d.OverallRisk == "Low");
+        }
+        catch { }
+    }
+
+    private int GetCategoryCount(DocumentCategory category)
+    {
+        return stats.TryGetValue(category.ToString(), out var count) ? count : 0;
+    }
+
+    private void NavigateToCategory(CategoryInfo category)
+    {
+        // TODO: Implement category navigation
+    }
+
+    private void ViewDocument(int id)
+    {
+        // Navigate to document detail
+    }
+
+    private string GetCategoryIcon(DocumentCategory category) => category.GetIcon();
+
+    private string GetRiskClass(string? risk) => risk switch
+    {
+        "High" => "risk-high",
+        "Medium" => "risk-medium",
+        _ => "risk-low"
+    };
+
+    record CategoryInfo(DocumentCategory Type, string Name, string Icon, string Description);
+}
